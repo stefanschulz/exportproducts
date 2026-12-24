@@ -78,6 +78,8 @@ Notes:
 
 ## Changelog
 
+Release notes are maintained in [CHANGELOG.md](../CHANGELOG.md). The entries below are the earlier technical notes.
+
 ### 2.8.1
 
 Packaging/documentation only, no functional changes:
