@@ -1,0 +1,56 @@
+name: Release
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: zip
+          tools: phing
+
+      - name: Check that the tag matches the declared versions
+        run: |
+          module=$(sed -n "s/.*\$this->version = '\([^']*\)'.*/\1/p" exportproducts/exportproducts.php)
+          config=$(sed -n 's/.*<version><!\[CDATA\[\([^]]*\)\]\]><\/version>.*/\1/p' exportproducts/config.xml)
+          build=$(sed -n 's/.*<property name="version" value="\([^"]*\)".*/\1/p' build.xml)
+          echo "tag=$GITHUB_REF_NAME module=$module config.xml=$config build.xml=$build"
+          test "$module" = "$GITHUB_REF_NAME" && test "$config" = "$GITHUB_REF_NAME" && test "$build" = "$GITHUB_REF_NAME"
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          awk -v version="$GITHUB_REF_NAME" '
+            { sub(/\r$/, "") }
+            /^## / { found = ($0 == "## " version); next }
+            found && (started || NF) { print; started = 1 }
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md || { echo "no section for $GITHUB_REF_NAME in CHANGELOG.md"; exit 1; }
+
+      - name: Build package
+        run: phing package
+
+      - name: Verify package
+        run: |
+          zip="exportproducts-$GITHUB_REF_NAME.zip"
+          list=$(unzip -Z1 "$zip")
+          for f in exportproducts.php config.xml logo.png LICENSE.md controllers/admin/AdminExportProducts.php; do
+            grep -qx "exportproducts/$f" <<< "$list" || { echo "missing: $f"; exit 1; }
+          done
+          if grep -v '^exportproducts/' <<< "$list"; then
+            echo "entries outside the module folder"; exit 1
+          fi
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "exportproducts-$GITHUB_REF_NAME.zip" --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes.md
